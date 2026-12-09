@@ -9,7 +9,7 @@
 //! (`bplus-os.rom`), as mapped by MAME's `bbcbp.cpp`.)
 //!
 //! ```text
-//! cargo test --release -p machine-acorn-bbc-micro-b-plus --test bplus_disc -- --ignored
+//! cargo test --release -p emu198x-machine-acorn-bbc-micro-b-plus --test bplus_disc -- --ignored
 //! ```
 //!
 //! The disc is built here, so no image is needed: a DFS catalogue in sectors 0
@@ -22,7 +22,7 @@ use std::env;
 use std::fs;
 use std::path::PathBuf;
 
-use machine_acorn_bbc_micro_b_plus::BbcMicro;
+use emu198x_machine_acorn_bbc_micro_b_plus::BbcMicro;
 
 fn rom(env_var: &str, file: &str) -> Option<Vec<u8>> {
     let path = env::var(env_var).map(PathBuf::from).ok().or_else(|| {

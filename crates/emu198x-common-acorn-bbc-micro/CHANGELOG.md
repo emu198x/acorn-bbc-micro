@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- First release under the `emu198x-common-acorn-bbc-micro` name. Until now the crate was
+  `common-acorn-bbc-micro`, versioned with the Emu198x suite and unpublished.
+
 ## [0.2.0](https://github.com/emu198x/emu198x/releases/tag/machine-acorn-bbc-micro-v0.2.0) - 2026-06-04
 
 ### Added

@@ -1,10 +1,10 @@
 //! Legacy board identities and atomic rejection of forged family envelopes.
-use common_acorn_bbc_micro::BbcState;
+use emu198x_common_acorn_bbc_micro::BbcState;
+use emu198x_machine_acorn_bbc_master_128::BbcMicro as Master;
+use emu198x_machine_acorn_bbc_micro::BbcMicro as ModelB;
+use emu198x_machine_acorn_bbc_micro_b_plus::BbcMicro as BPlus;
+use emu198x_runtime_acorn_bbc_micro::{BbcMicroRuntime, Model};
 use emu198x_shell::MachineCore;
-use machine_acorn_bbc_master_128::BbcMicro as Master;
-use machine_acorn_bbc_micro::BbcMicro as ModelB;
-use machine_acorn_bbc_micro_b_plus::BbcMicro as BPlus;
-use runtime_acorn_bbc_micro::{BbcMicroRuntime, Model};
 type Envelope = (u16, u64, String, Option<BbcState>);
 fn fixture(model: Model) -> Vec<u8> {
     std::fs::read(

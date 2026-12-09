@@ -15,8 +15,8 @@ use std::env;
 use std::fs;
 use std::path::PathBuf;
 
-use common_acorn_cassette::{CassetteEvent, CassetteReceiver};
-use machine_acorn_bbc_micro::BbcMicro;
+use emu198x_common_acorn_cassette::{CassetteEvent, CassetteReceiver};
+use emu198x_machine_acorn_bbc_micro::BbcMicro;
 
 fn home() -> PathBuf {
     PathBuf::from(env::var("HOME").expect("HOME set"))
@@ -42,7 +42,7 @@ fn uef_path() -> PathBuf {
 
 /// Demodulate the tape and return the tokenised-BASIC data of its first CFS
 /// file (the bytes after the block-0 header), which `LOAD` reads into memory.
-fn first_file_program(pulses: Vec<common_acorn_cassette::uef::TapePulse>) -> Vec<u8> {
+fn first_file_program(pulses: Vec<emu198x_common_acorn_cassette::uef::TapePulse>) -> Vec<u8> {
     let mut receiver = CassetteReceiver::new();
     receiver.load(pulses);
     let mut bytes = Vec::new();
@@ -110,7 +110,7 @@ fn os_loads_a_real_tape() {
     assert_eq!(basic.len(), 0x4000);
 
     let uef = fs::read(uef_path()).expect("read UEF");
-    let tape = common_acorn_cassette::uef::parse(&uef).expect("parse UEF");
+    let tape = emu198x_common_acorn_cassette::uef::parse(&uef).expect("parse UEF");
     let expected = first_file_program(tape.pulses.clone());
     eprintln!("expected program prefix: {expected:02X?}");
 

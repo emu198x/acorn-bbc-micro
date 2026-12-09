@@ -1,6 +1,6 @@
 //! Concrete BBC Master128 motherboard.
-use common_acorn_bbc_micro::{BbcCore, Board, M6502};
-pub use common_acorn_bbc_micro::{BbcModel, Disk};
+use emu198x_common_acorn_bbc_micro::{BbcCore, Board, M6502};
+pub use emu198x_common_acorn_bbc_micro::{BbcModel, Disk};
 /// Fixed Master128 board wiring.
 pub struct Master128Board;
 impl Board for Master128Board {

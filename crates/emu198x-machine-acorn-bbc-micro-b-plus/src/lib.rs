@@ -1,6 +1,6 @@
 //! Concrete BBC BPlus motherboard.
-use common_acorn_bbc_micro::{BbcCore, Board, M6502};
-pub use common_acorn_bbc_micro::{BbcModel, Disk};
+use emu198x_common_acorn_bbc_micro::{BbcCore, Board, M6502};
+pub use emu198x_common_acorn_bbc_micro::{BbcModel, Disk};
 /// Fixed BPlus board wiring.
 pub struct BPlusBoard;
 impl Board for BPlusBoard {

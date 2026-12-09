@@ -1,19 +1,21 @@
 [package]
-name = "runtime-acorn-bbc-micro"
+name = "emu198x-runtime-acorn-bbc-micro"
 description = "Acorn BBC Micro family metadata and headless runtime wrapper"
 edition.workspace = true
-version.workspace = true
-publish = false
+# Published, and versioned on its own, since 2026-12-09, when its family
+# moved to its own repository
+# (decisions/workspace-shape.md, § Amendment 2026-11-02).
+version = "0.53.3"
 license.workspace = true
 repository.workspace = true
 
 [dependencies]
-common-acorn-cassette = { path = "../common-acorn-cassette", version = "0.53.0", features = ["uef"] }
+emu198x-common-acorn-cassette = { path = "../emu198x-common-acorn-cassette", version = "0.53.0", features = ["uef"] }
 emu198x-shell = { workspace = true }
-machine-acorn-bbc-micro = { path = "../machine-acorn-bbc-micro", version = "0.53.0" }
-common-acorn-bbc-micro = { path = "../common-acorn-bbc-micro", version = "0.53.0" }
-machine-acorn-bbc-micro-b-plus = { path = "../machine-acorn-bbc-micro-b-plus", version = "0.53.0" }
-machine-acorn-bbc-master-128 = { path = "../machine-acorn-bbc-master-128", version = "0.53.0" }
+emu198x-machine-acorn-bbc-micro = { path = "../emu198x-machine-acorn-bbc-micro", version = "0.53.0" }
+emu198x-common-acorn-bbc-micro = { path = "../emu198x-common-acorn-bbc-micro", version = "0.53.0" }
+emu198x-machine-acorn-bbc-micro-b-plus = { path = "../emu198x-machine-acorn-bbc-micro-b-plus", version = "0.53.0" }
+emu198x-machine-acorn-bbc-master-128 = { path = "../emu198x-machine-acorn-bbc-master-128", version = "0.53.0" }
 postcard = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

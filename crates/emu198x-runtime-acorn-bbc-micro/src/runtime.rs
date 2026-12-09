@@ -1,7 +1,7 @@
 //! Runtime wrapper for the BBC Micro.
 
 use crate::machine::BbcMachine as BbcMicro;
-use common_acorn_cassette::{TapePulse, csw};
+use emu198x_common_acorn_cassette::{TapePulse, csw};
 use emu198x_shell::{
     AudioPacket, CapabilitySet, ControlCommand, FirmwareSet, FramePacket, HostIo, MachineCore,
     MachineError, MachineProfile, MachineTime, MediaKind, MediaSet, MediaTransportAction,
@@ -375,7 +375,7 @@ impl MachineCore for BbcMicroRuntime {
                     let pulses = if csw::is_csw(image.bytes) {
                         csw::to_pulses(image.bytes).map_err(|error| error.to_string())
                     } else {
-                        common_acorn_cassette::uef::parse(image.bytes)
+                        emu198x_common_acorn_cassette::uef::parse(image.bytes)
                             .map(|tape| tape.pulses)
                             .map_err(|error| error.to_string())
                     }
@@ -426,7 +426,7 @@ impl MachineCore for BbcMicroRuntime {
                 .as_ref()
                 .and_then(|machine| machine.serial_output().completed())
                 .ok_or_else(|| invalid("no completed cassette recording".to_owned()))?;
-            return common_acorn_cassette::uef::encode_cuts_bits(bits).map_err(invalid);
+            return emu198x_common_acorn_cassette::uef::encode_cuts_bits(bits).map_err(invalid);
         }
         let drive = self.disk_drive(slot)?;
         let disk = self

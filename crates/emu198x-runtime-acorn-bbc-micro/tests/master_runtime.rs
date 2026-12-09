@@ -2,14 +2,16 @@
 //! snapshot.
 //!
 //! Blank firmware is enough here; the real MOS 3.20 booting and reading a
-//! disc is `machine-acorn-bbc-master-128`'s `master_disc` test.
+//! disc is `emu198x-machine-acorn-bbc-master-128`'s `master_disc` test.
 
 use emu198x_mos_6502::Variant;
+use emu198x_runtime_acorn_bbc_micro::{
+    BbcMicroRuntime, MASTER_MOS_FIRMWARE_ID, MASTER_ROMS, Model,
+};
 use emu198x_shell::{
     FamilyRuntime, FirmwareImage, FirmwareSet, HostIo, MachineCore, MachineTime, MediaImage,
     MediaKind, MediaSet, NullAudioSink, NullFrameSink, NullTraceSink,
 };
-use runtime_acorn_bbc_micro::{BbcMicroRuntime, MASTER_MOS_FIRMWARE_ID, MASTER_ROMS, Model};
 
 fn master() -> BbcMicroRuntime {
     let mos = vec![0; 16384];

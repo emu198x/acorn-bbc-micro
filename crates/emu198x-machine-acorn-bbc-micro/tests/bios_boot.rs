@@ -4,7 +4,7 @@ use std::env;
 use std::fs;
 use std::path::PathBuf;
 
-use machine_acorn_bbc_micro::BbcMicro;
+use emu198x_machine_acorn_bbc_micro::BbcMicro;
 
 fn os_path() -> Option<PathBuf> {
     if let Ok(p) = env::var("EMU198X_BBC_OS") {

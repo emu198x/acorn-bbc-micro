@@ -1,6 +1,6 @@
 //! Concrete BBC ModelB motherboard.
-use common_acorn_bbc_micro::{BbcCore, Board, M6502};
-pub use common_acorn_bbc_micro::{BbcModel, Disk};
+use emu198x_common_acorn_bbc_micro::{BbcCore, Board, M6502};
+pub use emu198x_common_acorn_bbc_micro::{BbcModel, Disk};
 /// Fixed ModelB board wiring.
 pub struct ModelBBoard;
 impl Board for ModelBBoard {

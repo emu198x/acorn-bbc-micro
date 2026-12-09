@@ -7,7 +7,7 @@
 //! envelope for decode.
 
 use crate::machine::BbcMachine as BbcMicro;
-use common_acorn_bbc_micro::{MonitorScan, SerialOutput};
+use emu198x_common_acorn_bbc_micro::{MonitorScan, SerialOutput};
 use emu198x_shell::{MachineCore, MachineError, MachineTime};
 use serde::{Deserialize, Serialize};
 
@@ -155,9 +155,9 @@ fn check_board(
         });
     }
     let expected = match runtime.model() {
-        crate::Model::BbcModelB => common_acorn_bbc_micro::BbcModel::ModelB,
-        crate::Model::BbcBPlus => common_acorn_bbc_micro::BbcModel::ModelBPlus,
-        crate::Model::Master128 => common_acorn_bbc_micro::BbcModel::Master128,
+        crate::Model::BbcModelB => emu198x_common_acorn_bbc_micro::BbcModel::ModelB,
+        crate::Model::BbcBPlus => emu198x_common_acorn_bbc_micro::BbcModel::ModelBPlus,
+        crate::Model::Master128 => emu198x_common_acorn_bbc_micro::BbcModel::Master128,
     };
     if machine.is_some_and(|m| m.model() != expected) {
         return Err(MachineError::InvalidSnapshot {

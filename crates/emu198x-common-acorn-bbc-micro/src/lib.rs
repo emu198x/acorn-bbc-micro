@@ -77,7 +77,7 @@ mod saa5050;
 mod serial_output;
 pub use serial_output::SerialOutput;
 
-use common_acorn_cassette::{CassetteEvent, CassetteReceiver, TapePulse};
+use emu198x_common_acorn_cassette::{CassetteEvent, CassetteReceiver, TapePulse};
 pub use emu198x_mos_6502::M6502;
 use emu198x_mos_via_6522::Via6522;
 pub use emu198x_motorola_6845::Crtc6845;

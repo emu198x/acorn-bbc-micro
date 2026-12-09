@@ -24,7 +24,7 @@
 
 use std::path::PathBuf;
 
-use machine_acorn_bbc_micro::BbcMicro;
+use emu198x_machine_acorn_bbc_micro::BbcMicro;
 
 /// What every logical colour mapped to physical 1 renders.
 const PALETTE: u32 = 0xFFFF_0000;

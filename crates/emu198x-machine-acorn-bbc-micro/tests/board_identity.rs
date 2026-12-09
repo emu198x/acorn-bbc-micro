@@ -1,5 +1,5 @@
 //! Concrete board identity and native CRTC field cadence.
-use machine_acorn_bbc_micro::{BbcMicro, BbcModel};
+use emu198x_machine_acorn_bbc_micro::{BbcMicro, BbcModel};
 fn machine() -> BbcMicro {
     let mut mos = vec![0xEA; 16384];
     mos[0x2000..0x2003].copy_from_slice(&[0x4C, 0, 0xE0]);

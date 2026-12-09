@@ -1,9 +1,9 @@
 //! Family dispatch for the three concrete BBC motherboards.
-use common_acorn_bbc_micro::{BbcModel, BbcState, Crtc6845, Disk, M6502};
-use common_acorn_cassette::TapePulse;
-use machine_acorn_bbc_master_128::BbcMicro as Master;
-use machine_acorn_bbc_micro::BbcMicro as ModelB;
-use machine_acorn_bbc_micro_b_plus::BbcMicro as BPlus;
+use emu198x_common_acorn_bbc_micro::{BbcModel, BbcState, Crtc6845, Disk, M6502};
+use emu198x_common_acorn_cassette::TapePulse;
+use emu198x_machine_acorn_bbc_master_128::BbcMicro as Master;
+use emu198x_machine_acorn_bbc_micro::BbcMicro as ModelB;
+use emu198x_machine_acorn_bbc_micro_b_plus::BbcMicro as BPlus;
 use serde::{Deserialize, Serialize};
 /// The existing BBC boards served by one family runtime.
 pub enum BbcMachine {
@@ -51,11 +51,11 @@ impl BbcMachine {
     }
     /// Forward this operation to the active BBC board.
     pub fn dfs_disk(image: &[u8], sides: usize, writable: bool) -> Disk {
-        common_acorn_bbc_micro::dfs_disk(image, sides, writable)
+        emu198x_common_acorn_bbc_micro::dfs_disk(image, sides, writable)
     }
     /// Forward this operation to the active BBC board.
     pub fn dfs_sides(image: &[u8]) -> usize {
-        common_acorn_bbc_micro::dfs_sides(image)
+        emu198x_common_acorn_bbc_micro::dfs_sides(image)
     }
     /// Forward this operation to the active BBC board.
     pub fn insert_tape(&mut self, pulses: Vec<TapePulse>) {
@@ -114,19 +114,19 @@ impl BbcMachine {
         dispatch!(self,m=>m.run_native_frame())
     }
     /// Forward this operation to the active BBC board.
-    pub fn serial_output(&self) -> &common_acorn_bbc_micro::SerialOutput {
+    pub fn serial_output(&self) -> &emu198x_common_acorn_bbc_micro::SerialOutput {
         dispatch!(self,m=>m.serial_output())
     }
 
-    pub fn set_serial_output(&mut self, output: common_acorn_bbc_micro::SerialOutput) {
+    pub fn set_serial_output(&mut self, output: emu198x_common_acorn_bbc_micro::SerialOutput) {
         dispatch!(self,m=>m.set_serial_output(output));
     }
 
-    pub fn monitor_scan(&self) -> common_acorn_bbc_micro::MonitorScan {
+    pub fn monitor_scan(&self) -> emu198x_common_acorn_bbc_micro::MonitorScan {
         dispatch!(self,m=>m.monitor_scan())
     }
     /// Forward this operation to the active BBC board.
-    pub fn set_monitor_scan(&mut self, scan: common_acorn_bbc_micro::MonitorScan) {
+    pub fn set_monitor_scan(&mut self, scan: emu198x_common_acorn_bbc_micro::MonitorScan) {
         dispatch!(self,m=>m.set_monitor_scan(scan));
     }
     /// Forward this operation to the active BBC board.

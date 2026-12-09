@@ -1,10 +1,10 @@
 //! Capture recipe for the original, pre-split version-10 runtime.
-use common_acorn_cassette::TapePulse;
+use emu198x_common_acorn_cassette::TapePulse;
+use emu198x_runtime_acorn_bbc_micro::{BbcMicroRuntime, Model};
 use emu198x_shell::{
     AudioPacket, AudioSink, HostIo, MachineCore, MachineError, MediaImage, MediaKind, MediaSet,
     NullFrameSink, NullTraceSink,
 };
-use runtime_acorn_bbc_micro::{BbcMicroRuntime, Model};
 use std::{error::Error, path::PathBuf};
 #[derive(Default)]
 struct Audio(Vec<u8>);

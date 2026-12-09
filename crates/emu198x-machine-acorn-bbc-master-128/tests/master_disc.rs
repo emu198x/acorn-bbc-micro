@@ -8,7 +8,7 @@
 //! them in `etc/roms/M128/3.20`.
 //!
 //! ```text
-//! EMU198X_MASTER_ROM_DIR=... cargo test --release -p machine-acorn-bbc-master-128 --test master_disc -- --ignored
+//! EMU198X_MASTER_ROM_DIR=... cargo test --release -p emu198x-machine-acorn-bbc-master-128 --test master_disc -- --ignored
 //! ```
 //!
 //! The CMOS clock powers up configured for BASIC and the DFS in MODE 7, so
@@ -18,7 +18,7 @@ use std::env;
 use std::fs;
 use std::path::PathBuf;
 
-use machine_acorn_bbc_master_128::BbcMicro;
+use emu198x_machine_acorn_bbc_master_128::BbcMicro;
 
 /// The MOS 3.20 ROM set, bank by bank.
 const BANKS: [(usize, &str); 7] = [

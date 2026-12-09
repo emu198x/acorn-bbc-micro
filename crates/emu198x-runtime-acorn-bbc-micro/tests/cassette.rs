@@ -5,11 +5,11 @@
 
 use std::{fs, path::PathBuf};
 
+use emu198x_runtime_acorn_bbc_micro::{BbcMicroRuntime, Model};
 use emu198x_shell::{
     FamilyRuntime, HeadlessSession, MachineCore, MachineError, MediaImage, MediaKind, MediaSet,
     ResetKind, ScriptError, ScriptMediaKind, ScriptObservation, ScriptStep, SessionError,
 };
-use runtime_acorn_bbc_micro::{BbcMicroRuntime, Model};
 
 /// A minimal valid UEF: magic + version, a carrier tone, and one data byte.
 fn uef_with_byte(byte: u8) -> Vec<u8> {
@@ -85,8 +85,10 @@ fn model_b_exports_guest_recording_through_the_shared_script() {
                 bytes: bytes.len(),
             }),
         );
-        let recorded = common_acorn_cassette::uef::parse(&bytes).expect("valid UEF recording");
-        let marker = common_acorn_cassette::uef::parse(&uef_with_byte(MARKER)).expect("known UEF");
+        let recorded =
+            emu198x_common_acorn_cassette::uef::parse(&bytes).expect("valid UEF recording");
+        let marker =
+            emu198x_common_acorn_cassette::uef::parse(&uef_with_byte(MARKER)).expect("known UEF");
         let serial_frame = &marker.pulses[1..];
         assert!(
             recorded
