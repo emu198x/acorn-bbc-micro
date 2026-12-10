@@ -1,0 +1,9 @@
+# Carried from emu198x/emu198x's .gitattributes with these paths.
+/test-data/acorn/bbc-micro/split-v10/*.state binary
+/test-data/acorn/bbc-micro/split-v10/*.audio binary
+/test-data/acorn/bbc-micro/split-v10/*.pixels binary
+/test-data/acorn/bbc-micro/split-v10-monitor/*.state binary
+/test-data/acorn/bbc-micro/split-v10-monitor/*.audio binary
+/test-data/acorn/bbc-micro/split-v10-monitor/*.pixels binary
+/test-data/acorn/bbc-micro/csw/*.csw binary
+/test-data/synthetic-firmware/acorn-bbc-micro*.rom binary
