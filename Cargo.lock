@@ -196,7 +196,7 @@ checksum = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
 
 [[package]]
 name = "emu198x-common-acorn-bbc-micro"
-version = "0.53.3"
+version = "0.53.4"
 dependencies = [
  "emu198x-common-acorn-cassette",
  "emu198x-mos-6502",
@@ -222,14 +222,14 @@ dependencies = [
 
 [[package]]
 name = "emu198x-machine-acorn-bbc-master-128"
-version = "0.53.3"
+version = "0.53.4"
 dependencies = [
  "emu198x-common-acorn-bbc-micro",
 ]
 
 [[package]]
 name = "emu198x-machine-acorn-bbc-micro"
-version = "0.53.3"
+version = "0.53.4"
 dependencies = [
  "emu198x-common-acorn-bbc-micro",
  "emu198x-common-acorn-cassette",
@@ -237,7 +237,7 @@ dependencies = [
 
 [[package]]
 name = "emu198x-machine-acorn-bbc-micro-b-plus"
-version = "0.53.3"
+version = "0.53.4"
 dependencies = [
  "emu198x-common-acorn-bbc-micro",
 ]
@@ -271,7 +271,7 @@ dependencies = [
 
 [[package]]
 name = "emu198x-runtime-acorn-bbc-micro"
-version = "0.53.3"
+version = "0.53.4"
 dependencies = [
  "emu198x-common-acorn-bbc-micro",
  "emu198x-common-acorn-cassette",

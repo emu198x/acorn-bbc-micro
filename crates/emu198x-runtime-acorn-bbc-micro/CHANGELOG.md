@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.53.4](https://github.com/emu198x/acorn-bbc-micro/compare/emu198x-runtime-acorn-bbc-micro-v0.53.3...emu198x-runtime-acorn-bbc-micro-v0.53.4) - 2026-12-12
+
+### Added
+
+- expose CPU bus activity for deterministic replay
+
 ### Changed
 
 - First release under the `emu198x-runtime-acorn-bbc-micro` name. Until now the crate was
