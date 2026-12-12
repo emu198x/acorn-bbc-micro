@@ -811,7 +811,10 @@ pub trait Board {
     const SIDEWAYS_RAM: u16;
     fn new_cpu() -> M6502;
 }
-type CpuBusObserver = Box<dyn FnMut(u64, &M6502) + Send + Sync>;
+// A callback can own mutable host state. Poison it on panic so a caller
+// that catches the unwind cannot silently reuse a partial trace. The
+// machine keeps its unwind-safety traits without restricting observers.
+type CpuBusObserver = Box<std::sync::Mutex<dyn FnMut(u64, &M6502) + Send + Sync>>;
 
 /// Shared wiring statically bound to one board.
 pub struct BbcCore<B: Board> {
@@ -1293,7 +1296,7 @@ impl<B: Board> BbcCore<B> {
 
     /// Observes CPU pins at the master tick of the completed bus access.
     pub fn observe_cpu_bus(&mut self, observer: impl FnMut(u64, &M6502) + Send + Sync + 'static) {
-        self.cpu_bus_observer = Some(Box::new(observer));
+        self.cpu_bus_observer = Some(Box::new(std::sync::Mutex::new(observer)));
     }
 
     fn tick_cpu_cycle(&mut self) {
@@ -1324,8 +1327,11 @@ impl<B: Board> BbcCore<B> {
                 } else {
                     self.mem_write(self.state.cpu.addr, self.state.cpu.data);
                 }
-                if let Some(observe) = &mut self.cpu_bus_observer {
-                    observe(self.state.master_ticks + tick, &self.state.cpu);
+                if let Some(observe) = &self.cpu_bus_observer {
+                    observe.lock().expect("CPU bus observer panicked")(
+                        self.state.master_ticks + tick,
+                        &self.state.cpu,
+                    );
                 }
             }
             self.state.serial_output.tick(
