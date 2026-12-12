@@ -21,6 +21,11 @@ macro_rules! dispatch {
     };
 }
 impl BbcMachine {
+    /// Adds a diagnostic observer to the active board's CPU bus.
+    pub fn observe_cpu_bus(&mut self, observer: impl FnMut(u64, &M6502) + Send + Sync + 'static) {
+        dispatch!(self, m => m.observe_cpu_bus(observer));
+    }
+
     /// Construct the profile's fixed physical board.
     pub(crate) fn new(model: crate::Model, mos: Vec<u8>) -> Self {
         match model {
