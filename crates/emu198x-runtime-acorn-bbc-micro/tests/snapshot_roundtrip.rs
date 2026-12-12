@@ -65,3 +65,36 @@ fn snapshot_round_trip_preserves_live_state() {
         "a restored machine must evolve identically to the original",
     );
 }
+
+#[test]
+fn observing_cpu_slots_does_not_change_the_machine() {
+    use std::sync::{Arc, Mutex};
+    let mut plain = BbcMicroRuntime::new(
+        MODEL,
+        include_bytes!("../../../test-data/synthetic-firmware/acorn-bbc-micro.rom").to_vec(),
+    )
+    .expect("synthetic firmware");
+    let mut observed = BbcMicroRuntime::new(
+        MODEL,
+        include_bytes!("../../../test-data/synthetic-firmware/acorn-bbc-micro.rom").to_vec(),
+    )
+    .expect("synthetic firmware");
+    let ticks = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&ticks);
+    observed
+        .machine_mut()
+        .expect("board with firmware")
+        .observe_cpu_bus(move |tick, _| {
+            captured.lock().expect("trace buffer").push(tick);
+        });
+
+    run_to(&mut plain, WARMUP);
+    run_to(&mut observed, WARMUP);
+    let ticks = ticks.lock().expect("read trace");
+    assert!(ticks.len() > 1);
+    assert!(ticks.windows(2).all(|pair| pair[0] < pair[1]));
+    assert_eq!(
+        observed.snapshot().expect("observed"),
+        plain.snapshot().expect("plain")
+    );
+}
