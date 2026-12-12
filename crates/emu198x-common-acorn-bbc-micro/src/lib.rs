@@ -811,10 +811,13 @@ pub trait Board {
     const SIDEWAYS_RAM: u16;
     fn new_cpu() -> M6502;
 }
+type CpuBusObserver = Box<dyn FnMut(u64, &M6502) + Send + Sync>;
+
 /// Shared wiring statically bound to one board.
 pub struct BbcCore<B: Board> {
     // Keep the 32 KiB RAM out of by-value board/runtime/launcher stack frames.
     state: Box<BbcState>,
+    cpu_bus_observer: Option<CpuBusObserver>,
     // Re-establish matching unscanned rows after loading saved buffers.
     copy_full_field: bool,
     board: std::marker::PhantomData<B>,
@@ -837,6 +840,7 @@ impl<B: Board> BbcCore<B> {
         let mut machine = Self {
             state: Box::new(state),
             copy_full_field: true,
+            cpu_bus_observer: None,
             board: std::marker::PhantomData,
         };
         machine.finish_restore();
@@ -911,6 +915,7 @@ impl<B: Board> BbcCore<B> {
                 deck_running: true,
             }),
             copy_full_field: false,
+            cpu_bus_observer: None,
             board: std::marker::PhantomData,
         };
         for bank in 0..16 {
@@ -1286,6 +1291,11 @@ impl<B: Board> BbcCore<B> {
         }
     }
 
+    /// Observes CPU pins at the master tick of the completed bus access.
+    pub fn observe_cpu_bus(&mut self, observer: impl FnMut(u64, &M6502) + Send + Sync + 'static) {
+        self.cpu_bus_observer = Some(Box::new(observer));
+    }
+
     fn tick_cpu_cycle(&mut self) {
         // The keyboard hangs off the System VIA's port A: the CPU drives a key
         // code onto PA0-6 (PA0-3 column, PA4-6 row) and reads PA7, which is
@@ -1313,6 +1323,9 @@ impl<B: Board> BbcCore<B> {
                     self.state.cpu.data_in = self.mem_read(self.state.cpu.addr);
                 } else {
                     self.mem_write(self.state.cpu.addr, self.state.cpu.data);
+                }
+                if let Some(observe) = &mut self.cpu_bus_observer {
+                    observe(self.state.master_ticks + tick, &self.state.cpu);
                 }
             }
             self.state.serial_output.tick(
