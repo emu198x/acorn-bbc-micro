@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.53.5](https://github.com/emu198x/acorn-bbc-micro/compare/emu198x-common-acorn-bbc-micro-v0.53.4...emu198x-common-acorn-bbc-micro-v0.53.5) - 2026-12-16
+
+### Fixed
+
+- stop SAVE spoiling a tape's first block
+
 ## [0.53.4](https://github.com/emu198x/acorn-bbc-micro/compare/emu198x-common-acorn-bbc-micro-v0.53.3...emu198x-common-acorn-bbc-micro-v0.53.4) - 2026-12-12
 
 ### Added
