@@ -307,3 +307,61 @@ fn stock_mos_save_exports_a_recording_that_loads_in_a_fresh_machine() {
     let actual = std::array::from_fn(|i| board.peek(ADDRESS + u16::try_from(i).expect("offset")));
     assert_eq!(actual, MARKER);
 }
+
+/// Whenever RETURN is pressed, the first block starts with one sync byte and
+/// the file's name (#8). A bit is 832 microseconds and a frame 20
+/// milliseconds, so each frame moves the press about a 24th of a bit, and
+/// these cover a whole one.
+#[test]
+#[ignore = "FIXTURE: needs the BBC MOS and BASIC ROMs"]
+fn stock_mos_save_is_whole_whenever_return_is_pressed() {
+    let roms = PathBuf::from(std::env::var_os("HOME").expect("home"))
+        .join(".emu198x/roms/acorn-bbc-micro");
+    let mos = fs::read(roms.join("os.rom")).expect("stock MOS");
+    let basic = fs::read(roms.join("basic.rom")).expect("stock BASIC");
+    let mut runtime = BbcMicroRuntime::new(Model::BbcModelB, mos).expect("BBC Model B");
+    runtime.insert_sideways_rom(15, basic);
+    let ticks = runtime.native_frame_ticks();
+    let mut session = HeadlessSession::new(runtime, ticks);
+    let type_command = |session: &mut HeadlessSession<BbcMicroRuntime>, text: &str| {
+        ScriptStep::TypeString {
+            text: text.to_owned(),
+            hold_frames: None,
+            settle_frames: None,
+        }
+        .execute_collect(session)
+        .expect("type MOS command");
+    };
+    session.run_frames(100).expect("boot");
+    type_command(&mut session, "*SAVE FAIRWAY 1900 1910\n");
+    session.run_frames(20).expect("record prompt");
+
+    for delay in 0..30 {
+        let prompt = session.machine().snapshot().expect("snapshot at prompt");
+        type_command(&mut session, "\n");
+        session.run_frames(560).expect("save");
+        let board = session.machine().machine().expect("BBC Model B");
+        let bits = board
+            .serial_output()
+            .completed()
+            .expect("a whole recording");
+        // MOS sends two dummy bytes, &AA, with the leader.
+        let bytes = bytes(bits);
+        assert_eq!(&bytes[..11], b"\xaa\xaa*FAIRWAY\0", "{delay} frames");
+        session.machine_mut().restore(&prompt).expect("back to it");
+        session.run_frames(1).expect("wait a frame longer");
+    }
+}
+
+/// The 8N1 bytes in a recording, however long the mark between them.
+fn bytes(mut bits: &[bool]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    while let Some(start) = bits.iter().position(|bit| !bit) {
+        let frame = &bits[start..];
+        let Some(frame) = frame.get(..10) else { break };
+        assert!(frame[9], "a stop bit");
+        bytes.push((0..8).fold(0, |byte, bit| byte | u8::from(frame[bit + 1]) << bit));
+        bits = &bits[start + 10..];
+    }
+    bytes
+}
