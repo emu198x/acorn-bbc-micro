@@ -30,7 +30,10 @@ use crate::runtime::BbcMicroRuntime;
 // would. A version 10 save still loads; its monitor re-locks at the next
 // vertical sync.
 // Version 12 appends the serial transmitter and cassette recording.
-const SNAPSHOT_VERSION: u16 = 12;
+// Version 13 adds the byte between the transmitter's data register and the
+// line, as the last thing in the envelope.
+const SNAPSHOT_VERSION: u16 = 13;
+const SNAPSHOT_VERSION_WITH_SERIAL: u16 = 12;
 const SNAPSHOT_VERSION_WITH_MONITOR: u16 = 11;
 /// The version before the monitor's scan joined the envelope.
 const SNAPSHOT_VERSION_WITHOUT_MONITOR: u16 = 10;
@@ -83,7 +86,9 @@ pub(crate) fn decode(runtime: &mut BbcMicroRuntime, bytes: &[u8]) -> Result<(), 
     // Reject an incompatible layout before postcard reads its chip state.
     let (version, _) = postcard::take_from_bytes::<u16>(bytes).map_err(undecodable)?;
     match version {
-        SNAPSHOT_VERSION | SNAPSHOT_VERSION_WITH_MONITOR => decode_with_monitor(runtime, bytes),
+        SNAPSHOT_VERSION | SNAPSHOT_VERSION_WITH_SERIAL | SNAPSHOT_VERSION_WITH_MONITOR => {
+            decode_with_monitor(runtime, bytes)
+        }
         SNAPSHOT_VERSION_WITHOUT_MONITOR => decode_without_monitor(runtime, bytes),
         _ => Err(MachineError::InvalidSnapshot {
             reason: format!("unsupported snapshot version {version}; expected {SNAPSHOT_VERSION}"),
@@ -104,9 +109,14 @@ fn undecodable(reason: postcard::Error) -> MachineError {
 fn decode_with_monitor(runtime: &mut BbcMicroRuntime, bytes: &[u8]) -> Result<(), MachineError> {
     let (mut snapshot, rest) =
         postcard::take_from_bytes::<BbcMicroRuntimeSnapshotV3>(bytes).map_err(undecodable)?;
-    let serial = if snapshot.version == SNAPSHOT_VERSION {
+    let serial = if snapshot.version >= SNAPSHOT_VERSION_WITH_SERIAL {
+        let mut state = rest.to_vec();
+        if snapshot.version == SNAPSHOT_VERSION_WITH_SERIAL && snapshot.machine.is_some() {
+            // That version had nothing on its way to the line.
+            state.push(0);
+        }
         let (output, trailing) =
-            postcard::take_from_bytes::<Option<SerialOutput>>(rest).map_err(undecodable)?;
+            postcard::take_from_bytes::<Option<SerialOutput>>(&state).map_err(undecodable)?;
         if !trailing.is_empty() || output.is_some() != snapshot.machine.is_some() {
             return Err(MachineError::InvalidSnapshot {
                 reason: "invalid serial transmitter state".to_owned(),
@@ -220,6 +230,18 @@ mod tests {
             board.monitor_scan(),
             runtime.machine().expect("board").monitor_scan()
         );
+    }
+
+    #[test]
+    fn a_snapshot_from_before_the_handover_still_restores() {
+        let runtime = BbcMicroRuntime::new(Model::BbcModelB, vec![0; 16384]).expect("BBC");
+        let current = super::encode(&runtime).expect("snapshot");
+        let mut old = current[..current.len() - 1].to_vec();
+        assert_eq!(old[0], 13);
+        old[0] = 12;
+        let mut restored = BbcMicroRuntime::blank(Model::BbcModelB);
+        decode(&mut restored, &old).expect("restore version 12");
+        assert_eq!(super::encode(&restored).expect("snapshot"), current);
     }
 
     #[test]

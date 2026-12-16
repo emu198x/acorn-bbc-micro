@@ -138,14 +138,14 @@ fn pre_split_v10_states_replay_identical_cpu_video_audio_and_inputs() {
         identical(&pixels, &observation(id, "pixels", &pixels), "video");
         identical(&audio.0, &observation(id, "audio", &audio.0), "audio");
         let continued = runtime.snapshot().expect("continued state");
-        // Compare the frozen v11 fields byte-for-byte. Version 12 only
-        // changes the tag and appends the cassette transmitter.
+        // Compare the frozen v11 fields byte-for-byte. The versions since
+        // only change the tag and append the cassette transmitter.
         let serial = postcard::to_allocvec(&Some(machine.serial_output())).expect("serial state");
         let mut shared = continued
             .strip_suffix(serial.as_slice())
-            .expect("serial state at the end of v12")
+            .expect("serial state at the end of v13")
             .to_vec();
-        assert_eq!(shared[0], 12);
+        assert_eq!(shared[0], 13);
         shared[0] = 11;
         identical(
             &shared,

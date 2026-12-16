@@ -8,6 +8,27 @@ use serde::{Deserialize, Serialize};
 const CLOCK_DIVIDERS: [u32; 8] = [13, 26, 52, 104, 208, 832, 1664, 3328];
 const MAX_RECORDING_BITS: usize = 8 * 1024 * 1024;
 
+/// A byte on its way from the data register to the line.
+///
+/// The transmitter works to its own bit clock. It notices a waiting byte at a
+/// bit edge, takes it half a bit later, which is when the data register reads
+/// as empty, and starts sending it at the next edge. So a byte written to an
+/// idle transmitter is taken 0.5 to 1.5 bits later and starts half a bit after
+/// that, as timed on a Model B over 3,000 writes at 1200 baud: 420 to 1,260
+/// microseconds (stardot.org.uk topic 25152, July 2022). MOS 1.20 depends on
+/// the half bit: its interrupt handler sends the same byte again if the
+/// register empties before the next byte of a tape block is ready.
+///
+/// Only idle writes were timed. A byte that follows another is taken the same
+/// half bit before it starts, which is half way through the last stop bit.
+#[derive(Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum Handover {
+    #[default]
+    Idle,
+    Noticed,
+    Taken(u8),
+}
+
 /// Transmit registers, clock phase and tape output saved with the BBC runtime.
 #[derive(Default, Serialize, Deserialize)]
 pub struct SerialOutput {
@@ -19,6 +40,8 @@ pub struct SerialOutput {
     active: Option<Vec<bool>>,
     rejected: bool,
     completed: Option<Vec<bool>>,
+    // Last, so that a snapshot from before it decodes with a zero added.
+    handover: Handover,
 }
 
 impl SerialOutput {
@@ -33,10 +56,16 @@ impl SerialOutput {
             && !self.rejected
             && self.remaining != 0
         {
-            let transmitted = 10_u8.saturating_sub(self.remaining);
-            bits.truncate(bits.len().saturating_sub(usize::from(transmitted)));
+            if self.remaining == 1 {
+                // Only the stop bit is left, and a reset line idles at its level.
+                bits.push(true);
+            } else {
+                let transmitted = 10_u8.saturating_sub(self.remaining);
+                bits.truncate(bits.len().saturating_sub(usize::from(transmitted)));
+            }
         }
         self.holding = None;
+        self.handover = Handover::Idle;
         self.remaining = 0;
         self.phase = 0;
     }
@@ -52,6 +81,7 @@ impl SerialOutput {
                 && !self.rejected
                 && self.remaining == 0
                 && self.holding.is_none()
+                && self.handover == Handover::Idle
             {
                 self.completed = Some(bits);
             }
@@ -69,11 +99,16 @@ impl SerialOutput {
             _ if cassette => CLOCK_DIVIDERS[5] * 16,
             _ => return,
         };
-        if !cassette && self.holding.is_none() && self.remaining == 0 {
-            return;
-        }
         // A BBC master tick is eight ticks of the serial ULA's 16 MHz clock.
-        self.phase = self.phase % period + 8;
+        let before = self.phase % period;
+        self.phase = before + 8;
+        if self.handover == Handover::Noticed
+            && before < period / 2
+            && self.phase >= period / 2
+            && let Some(byte) = self.holding.take()
+        {
+            self.handover = Handover::Taken(byte);
+        }
         if self.phase < period {
             return;
         }
@@ -91,22 +126,22 @@ impl SerialOutput {
                 } else {
                     bits.push(bit);
                 }
-            } else if self.remaining == 0 && self.holding.is_some() {
-                // The idle mark ends at the same edge that loads the first frame.
+            } else if matches!(self.handover, Handover::Taken(_)) {
+                // The idle mark ends at the same edge that starts the first frame.
                 self.active = Some(vec![true; self.leader.min(MAX_RECORDING_BITS - 1) + 1]);
             } else {
                 self.leader = (self.leader + 1).min(MAX_RECORDING_BITS - 1);
             }
         }
 
-        // A data-register transfer frees TDRE while the frame shifts out.
         if self.remaining == 0 && control & 3 != 3 {
             if control & 0x60 == 0x60 {
                 // Break holds TxD low until the control word changes.
                 self.rejected |= cassette;
                 self.frame = 0;
                 self.remaining = 1;
-            } else if let Some(byte) = self.holding.take() {
+            } else if let Handover::Taken(byte) = self.handover {
+                self.handover = Handover::Idle;
                 // Cassette export covers 1200 baud, 8N1. The MOS may reset
                 // the ACIA between the run-in and the payload, while idle.
                 if cassette {
@@ -114,6 +149,14 @@ impl SerialOutput {
                 }
                 (self.frame, self.remaining) = transmit_frame(byte, control);
             }
+        }
+        // Ready for a byte once the line is idle or sending its last stop bit.
+        if self.remaining <= 1
+            && self.holding.is_some()
+            && self.handover == Handover::Idle
+            && control & 3 != 3
+        {
+            self.handover = Handover::Noticed;
         }
     }
 
@@ -153,39 +196,100 @@ fn transmit_frame(byte: u8, control: u8) -> (u16, u8) {
 mod tests {
     use super::SerialOutput;
 
-    #[test]
-    fn data_register_empties_on_the_serial_clock_and_the_bits_reach_the_tape() {
-        let mut output = SerialOutput::default();
-        output.write(0xa3);
-        for _ in 0..1663 {
+    /// Master ticks in a 1200 baud bit, and in a ten-bit byte.
+    const BIT: usize = 1664;
+    const BYTE: usize = 10 * BIT;
+
+    fn tick(output: &mut SerialOutput, ticks: usize) {
+        for _ in 0..ticks {
             output.tick(0x35, 0x85, true);
         }
+    }
+
+    #[test]
+    fn an_idle_transmitter_takes_a_byte_half_to_one_and_a_half_bits_after_it_is_written() {
+        // The write falls at every sixteenth part of a bit in turn.
+        let waits: Vec<usize> = (0..16)
+            .map(|part| {
+                let mut output = SerialOutput::default();
+                tick(&mut output, BIT + part * BIT / 16);
+                output.write(0xa3);
+                let mut wait = 0;
+                while !output.ready() {
+                    tick(&mut output, 1);
+                    wait += 1;
+                }
+                wait
+            })
+            .collect();
+        assert_eq!(waits[0], BIT * 3 / 2);
+        assert_eq!(waits[15], BIT / 2 + BIT / 16);
+        assert!(waits.is_sorted_by(|a, b| a > b));
+    }
+
+    #[test]
+    fn a_byte_reaches_the_tape_at_the_bit_edge_after_it_is_taken() {
+        let mut output = SerialOutput::default();
+        output.write(0xa3);
+        tick(&mut output, BIT * 3 / 2 - 1);
         assert!(!output.ready());
-        output.tick(0x35, 0x85, true);
+        tick(&mut output, 1);
         assert!(output.ready());
         assert!(output.completed().is_none());
 
-        for _ in 0..16_640 {
-            output.tick(0x35, 0x85, true);
+        tick(&mut output, BIT / 2 + BYTE);
+        output.reset_transmitter();
+        output.tick(0x03, 0x05, true);
+        assert_eq!(output.completed(), Some(tape(2, &[0xa3]).as_slice()));
+    }
+
+    #[test]
+    fn bytes_kept_waiting_follow_each_other_without_a_gap() {
+        let mut output = SerialOutput::default();
+        for byte in [0x2a, 0x46] {
+            output.write(byte);
+            while !output.ready() {
+                tick(&mut output, 1);
+            }
+        }
+        tick(&mut output, BIT / 2 + BYTE);
+        output.reset_transmitter();
+        output.tick(0x03, 0x05, true);
+        assert_eq!(output.completed(), Some(tape(2, &[0x2a, 0x46]).as_slice()));
+    }
+
+    #[test]
+    fn a_reset_in_the_last_stop_bit_keeps_the_byte() {
+        // MOS resets the chip as soon as it has taken the padding that
+        // follows a block's last byte.
+        let mut output = SerialOutput::default();
+        for byte in [0x2a, 0x46] {
+            output.write(byte);
+            while !output.ready() {
+                tick(&mut output, 1);
+            }
         }
         output.reset_transmitter();
         output.tick(0x03, 0x05, true);
-        assert_eq!(
-            output.completed(),
-            Some(
-                [
-                    true, false, true, true, false, false, false, true, false, true, true
-                ]
-                .as_slice()
-            )
-        );
+        assert_eq!(output.completed(), Some(tape(2, &[0x2a]).as_slice()));
+    }
+
+    /// The bits of some 8N1 bytes after a leader.
+    fn tape(leader: usize, bytes: &[u8]) -> Vec<bool> {
+        let mut bits = vec![true; leader];
+        for byte in bytes {
+            bits.push(false);
+            bits.extend((0..8).map(|bit| byte >> bit & 1 != 0));
+            bits.push(true);
+        }
+        bits
     }
 
     #[test]
     fn serial_port_writes_never_record_to_the_cassette_even_with_the_relay_on() {
         let mut output = SerialOutput::default();
         output.write(0xa3);
-        for _ in 0..20_000 {
+        for _ in 0..22_000 {
             output.tick(0x35, 0xc5, true);
         }
         assert!(output.ready());
