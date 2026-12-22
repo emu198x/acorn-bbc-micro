@@ -287,9 +287,9 @@ dependencies = [
 
 [[package]]
 name = "emu198x-shell"
-version = "0.44.14"
+version = "0.45.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b885c9680992984fc5ff90e5c190c3ad93e34df7d0dd3ec38ed703896e14426b"
+checksum = "6f838c0895597b474e4da20e6d533036b6dbcca9c7b582e7740f2f4795a86a8b"
 dependencies = [
  "cpal",
  "debug198x",
