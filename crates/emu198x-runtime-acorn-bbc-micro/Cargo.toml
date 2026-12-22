@@ -11,7 +11,7 @@ repository.workspace = true
 
 [dependencies]
 emu198x-common-acorn-cassette = { version = "0.53.0", features = ["uef"] }
-emu198x-shell = { workspace = true }
+emu198x-shell = "0.45.0"
 emu198x-machine-acorn-bbc-micro = { path = "../emu198x-machine-acorn-bbc-micro", version = "0.53.5" }
 emu198x-common-acorn-bbc-micro = { path = "../emu198x-common-acorn-bbc-micro", version = "0.53.5" }
 emu198x-machine-acorn-bbc-micro-b-plus = { path = "../emu198x-machine-acorn-bbc-micro-b-plus", version = "0.53.5" }
