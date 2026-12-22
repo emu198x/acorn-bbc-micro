@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.53.6](https://github.com/emu198x/acorn-bbc-micro/compare/emu198x-runtime-acorn-bbc-micro-v0.53.5...emu198x-runtime-acorn-bbc-micro-v0.53.6) - 2026-12-22
+
+### Added
+
+- recognise the BBC's ROMs by checksum
+
 ## [0.53.5](https://github.com/emu198x/acorn-bbc-micro/compare/emu198x-runtime-acorn-bbc-micro-v0.53.4...emu198x-runtime-acorn-bbc-micro-v0.53.5) - 2026-12-16
 
 ### Fixed
