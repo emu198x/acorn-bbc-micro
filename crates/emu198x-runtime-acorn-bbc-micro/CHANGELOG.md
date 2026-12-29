@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.54.1](https://github.com/emu198x/acorn-bbc-micro/compare/emu198x-runtime-acorn-bbc-micro-v0.54.0...emu198x-runtime-acorn-bbc-micro-v0.54.1) - 2026-12-29
+
+### Performance
+
+- halve the work the BBC Micro takes to emulate
+
 ## [0.54.0](https://github.com/emu198x/acorn-bbc-micro/compare/emu198x-runtime-acorn-bbc-micro-v0.53.6...emu198x-runtime-acorn-bbc-micro-v0.54.0) - 2026-12-22
 
 ### Added
