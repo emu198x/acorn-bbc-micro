@@ -89,15 +89,8 @@ impl SerialOutput {
             self.rejected = false;
         }
 
-        let clock = CLOCK_DIVIDERS[usize::from(ula & 7)];
-        let period = match control & 3 {
-            0 => clock,
-            1 => clock * 16,
-            2 => clock * 64,
-            // With the ACIA reset, TxD idles high and the cassette ULA
-            // continues to emit carrier. Count it in standard CUTS bits.
-            _ if cassette => CLOCK_DIVIDERS[5] * 16,
-            _ => return,
+        let Some(period) = bit_period(control, ula, cassette) else {
+            return;
         };
         // A BBC master tick is eight ticks of the serial ULA's 16 MHz clock.
         let before = self.phase % period;
@@ -160,12 +153,56 @@ impl SerialOutput {
         }
     }
 
+    /// How many of the coming ticks can only count towards the next bit, if
+    /// no register changes and the deck neither starts nor stops.
+    pub(super) fn quiet_ticks(&self, control: u8, ula: u8, deck_running: bool) -> u64 {
+        let cassette = ula & 0xc0 == 0x80 && deck_running;
+        if !cassette && (self.active.is_some() || self.leader != 0 || self.rejected) {
+            return 0;
+        }
+        let Some(period) = bit_period(control, ula, cassette) else {
+            return u64::MAX;
+        };
+        if self.phase >= period {
+            return 0;
+        }
+        // A byte is taken from the holding register half-way through a bit.
+        let next = if self.handover == Handover::Noticed && self.phase < period / 2 {
+            period / 2
+        } else {
+            period
+        };
+        ((next - self.phase - 1) / 8) as u64
+    }
+
+    /// Advances `ticks` ticks, no more than [`quiet_ticks`](Self::quiet_ticks).
+    pub(super) fn skip(&mut self, ticks: u64, control: u8, ula: u8, deck_running: bool) {
+        let cassette = ula & 0xc0 == 0x80 && deck_running;
+        if bit_period(control, ula, cassette).is_some() {
+            self.phase += 8 * ticks as u32;
+        }
+    }
+
     /// Standard-rate serial bits from the most recent complete recording.
     pub fn completed(&self) -> Option<&[bool]> {
         if self.active.is_some() || self.rejected {
             return None;
         }
         self.completed.as_deref()
+    }
+}
+
+/// Ticks of the serial ULA's 16 MHz clock in one bit, or `None` with nothing
+/// being sent.
+fn bit_period(control: u8, ula: u8, cassette: bool) -> Option<u32> {
+    let clock = CLOCK_DIVIDERS[usize::from(ula & 7)];
+    match control & 3 {
+        0 => Some(clock),
+        1 => Some(clock * 16),
+        2 => Some(clock * 64),
+        // With the ACIA reset, TxD idles high and the cassette ULA continues
+        // to emit carrier. Count it in standard CUTS bits.
+        _ => cassette.then_some(CLOCK_DIVIDERS[5] * 16),
     }
 }
 

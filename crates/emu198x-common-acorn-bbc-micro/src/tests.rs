@@ -1751,3 +1751,296 @@ fn restored_board_rejects_foreign_hardware_and_restores_its_cpu_variant() {
     assert!(postcard::from_bytes::<Master>(&b).is_err());
     assert!(postcard::from_bytes::<BPlus>(&b).is_err());
 }
+
+/// A small xorshift generator, so a failure repeats.
+struct Random(u64);
+
+impl Random {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 >> 16
+    }
+
+    fn below(&mut self, limit: u64) -> u64 {
+        self.next() % limit
+    }
+
+    fn byte(&mut self) -> u8 {
+        self.next() as u8
+    }
+}
+
+/// A ROM of random loads, stores and waits, for ever, mostly to the I/O and
+/// the screen.
+fn random_rom(random: &mut Random) -> Vec<u8> {
+    let mut rom = trap_rom();
+    // The end of the ROM holds the interrupt handler and the vectors.
+    let mut at = 0;
+    // CLI, so interrupts are taken in some programs.
+    rom[at] = if random.below(4) != 0 { 0x58 } else { 0x78 };
+    at += 1;
+    while at < 0x1000 {
+        let address = match random.below(8) {
+            0 => 0x0070,
+            1 | 2 => 0x3000 + random.below(0x5000) as u16,
+            3 => 0xFE00 + random.below(0x100) as u16,
+            4 => 0xFE40 + random.below(0x10) as u16,
+            5 => 0xFE60 + random.below(0x10) as u16,
+            6 => 0xFE20 + random.below(2) as u16,
+            _ => 0xFE08 + random.below(9) as u16,
+        };
+        let [low, high] = address.to_le_bytes();
+        let bytes: &[u8] = match random.below(9) {
+            0 => &[0xAD, low, high],
+            1 | 2 => &[0xA9, random.byte(), 0x8D, low, high],
+            // Time for a timer to run, with nothing touched.
+            3 => &[0xA2, random.byte(), 0xCA, 0xD0, 0xFD],
+            // A run of writes to the screen.
+            4 => &[
+                0xA2,
+                random.byte(),
+                0x9D,
+                low,
+                0x30 | (high & 0x3F),
+                0xCA,
+                0xD0,
+                0xFA,
+            ],
+            5 => &[0xE6, random.byte()],
+            // A timer short enough to run out soon, with its interrupt on.
+            _ => {
+                let (via, timer) = ([0x40, 0x60], [(0x05, 0xC0), (0x09, 0xA0)]);
+                let via = via[random.below(2) as usize];
+                let (high, enable) = timer[random.below(2) as usize];
+                &[
+                    0xA9,
+                    enable,
+                    0x8D,
+                    via | 0x0E,
+                    0xFE,
+                    0xA9,
+                    random.byte() & 1,
+                    0x8D,
+                    via | high,
+                    0xFE,
+                ]
+            }
+        };
+        rom[at..at + bytes.len()].copy_from_slice(bytes);
+        at += bytes.len();
+    }
+    rom[at..at + 3].copy_from_slice(&[0x4C, 0x01, 0xC0]);
+    // The interrupt handler silences the ACIA, clears both VIAs and returns.
+    // It counts, so a test can tell that interrupts were taken.
+    let handler = [
+        0x48, 0xE6, 0x71, 0xA9, 0x00, 0x8D, 0x08, 0xFE, 0xAD, 0x4D, 0xFE, 0x8D, 0x4D, 0xFE, 0xAD,
+        0x6D, 0xFE, 0x8D, 0x6D, 0xFE, 0x68, 0x40,
+    ];
+    rom[0x2000..0x2000 + handler.len()].copy_from_slice(&handler);
+    let size = rom.len();
+    for (vector, address) in [(6, 0xE000_u16), (4, 0xC000), (2, 0xE000)] {
+        rom[size - vector..size - vector + 2].copy_from_slice(&address.to_le_bytes());
+    }
+    rom
+}
+
+/// Race a machine whose chips fall behind against one that, being watched,
+/// steps every chip on every cycle.
+fn race_a_watched_machine<B: Board>(seeds: core::ops::RangeInclusive<u64>) {
+    let mut interrupted = 0;
+    for seed in seeds {
+        let mut random = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let rom = random_rom(&mut random);
+        let mut machines = [(); 2].map(|()| BbcCore::<B>::new(rom.clone()));
+        machines[1].observe_cpu_bus(|_, _| {});
+        let (crtc, ula) =
+            [(MODE0_CRTC, 0x9C), (MODE4_CRTC, 0x88), (MODE7_CRTC, 0x4B)][(seed % 3) as usize];
+        let mut crtc = crtc;
+        if seed % 5 == 0 {
+            // Vertical sync the moment a field ends.
+            crtc[5] = 0;
+            crtc[7] = crtc[4] + 1;
+        }
+        let tape = carrier_then_byte(random.byte());
+        for sys in &mut machines {
+            program_mode(sys, crtc, ula);
+            sys.set_teletext_font(font_with_a_lit());
+            if seed % 4 == 0 {
+                sys.insert_tape(tape.clone());
+            }
+            if sys.has_wd1770() {
+                sys.insert_disk(0, dfs_disk(&ssd_image(), 1, true));
+            }
+        }
+        for turn in 0..10 {
+            let (value, wait) = (random.byte(), random.below(4_000));
+            let action = random.below(6);
+            let run = random.below(4);
+            for sys in &mut machines {
+                match action {
+                    0 => sys.press_key(usize::from(value % 10), usize::from(value >> 5)),
+                    1 => sys.release_key(usize::from(value % 10), usize::from(value >> 5)),
+                    2 => sys.set_fire_button(value & 1, value & 2 != 0),
+                    3 => sys.set_deck_running(value & 1 != 0),
+                    4 => sys.set_adc_channel(value & 3, u16::from(value) << 4),
+                    _ => sys.poke(0xFE00 + (u16::from(value) * 37) % 0x100, value),
+                }
+                match run {
+                    0 => {
+                        for _ in 0..wait {
+                            sys.step_instruction();
+                        }
+                    }
+                    1 => {
+                        sys.run_frame();
+                    }
+                    _ => {
+                        sys.run_native_frame();
+                    }
+                }
+            }
+            let [quick, watched] = &machines;
+            let whole = |sys: &BbcCore<B>| {
+                postcard::to_allocvec(&(
+                    &*sys.state,
+                    &sys.state.serial_output,
+                    sys.state.monitor.last_retrace,
+                    sys.state.native_frame_ready,
+                ))
+                .expect("a machine serialises")
+            };
+            assert!(
+                whole(quick) == whole(watched),
+                "{:?}, seed {seed}, turn {turn}",
+                B::MODEL
+            );
+        }
+        interrupted += u32::from(machines[0].peek(0x71) != 0);
+    }
+    assert!(
+        interrupted >= 12,
+        "only {interrupted} programs were interrupted"
+    );
+}
+
+#[test]
+fn chips_that_fall_behind_match_a_watched_model_b() {
+    race_a_watched_machine::<TestB>(1..=24);
+}
+
+#[test]
+fn chips_that_fall_behind_match_a_watched_b_plus() {
+    race_a_watched_machine::<TestBPlus>(1..=24);
+}
+
+#[test]
+fn chips_that_fall_behind_match_a_watched_master() {
+    race_a_watched_machine::<TestMaster>(1..=24);
+}
+
+/// Every byte at every pixel rate and both clocks draws what a shift register
+/// would, through the palette as it stands.
+#[test]
+fn every_byte_draws_what_the_shift_register_puts_out() {
+    let mut sys = BbcMicro::new(trap_rom());
+    for flash in 0..2 {
+        for logical in 0..16 {
+            // Physical colours 8 to 15 flash.
+            sys.mem_write(0xFE21, (logical << 4) | (logical * 7 + 3) & 0x0F);
+        }
+        for rate in 0..4_u8 {
+            for (clock, width) in [(0x10, 8), (0x00, 16)] {
+                sys.mem_write(0xFE20, clock | (rate << 2) | flash);
+                let pixels = (1 << rate) * width / 8;
+                for byte in 0..=255_u8 {
+                    sys.state.ram.fill(byte);
+                    sys.state.crtc = Crtc6845::new();
+                    for (register, value) in [(0, 127), (1, 80), (4, 38), (6, 32), (9, 7)] {
+                        sys.mem_write(0xFE00, register);
+                        sys.mem_write(0xFE01, value);
+                    }
+                    sys.state.beam_line = 0;
+                    sys.clock_video();
+                    let top = usize::from(sys.state.beam_line) * ROWS_PER_LINE * FB_WIDTH as usize;
+                    let mut register = byte;
+                    for pixel in 0..pixels {
+                        let index = [7, 5, 3, 1]
+                            .into_iter()
+                            .fold(0, |index, bit| index << 1 | register >> bit & 1);
+                        register = register << 1 | 1;
+                        let colour = sys.state.video_ula.palette_to_argb(index);
+                        let step = width / pixels;
+                        for x in pixel * step..(pixel + 1) * step {
+                            for row in 0..ROWS_PER_LINE {
+                                assert_eq!(
+                                    sys.state.back_buffer[top + row * FB_WIDTH as usize + x],
+                                    colour,
+                                    "byte {byte:02X}, rate {rate}, clock {clock:02X}, x {x}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Two of the same machine, the second watched and so never falling behind.
+fn pair<B: Board>(rom: &[u8]) -> [BbcCore<B>; 2] {
+    let mut machines = [(); 2].map(|()| BbcCore::<B>::new(rom.to_vec()));
+    machines[1].observe_cpu_bus(|_, _| {});
+    for sys in &mut machines {
+        // The slow serial clock the MOS sets, whose bits leave long gaps.
+        sys.mem_write(0xFE08, 0x02);
+    }
+    machines
+}
+
+/// A write just ahead of the beam shows, and one just behind it does not.
+#[test]
+fn a_write_beside_the_beam_lands_on_the_right_side_of_it() {
+    // INC &3100 : NOP : JMP &C000, over the 33rd character of the top line.
+    // The loop takes 11 cycles, so in 11 frames of 39,936 the beam meets it at
+    // every point.
+    let rom = rom_running(&[0xEE, 0x00, 0x31, 0xEA, 0x4C, 0x00, 0xC0]);
+    let mut machines = pair::<TestB>(&rom);
+    let mut shown = std::collections::BTreeSet::new();
+    for sys in &mut machines {
+        program_mode(sys, MODE0_CRTC, 0x9C);
+        mode0_palette(sys);
+    }
+    for frame in 0..25 {
+        for sys in &mut machines {
+            sys.run_native_frame();
+        }
+        let [quick, watched] = &machines;
+        let same = quick.framebuffer() == watched.framebuffer();
+        assert!(same, "frame {frame}");
+        shown.insert(quick.framebuffer()[32 * FAST_CHAR_PIXELS..33 * FAST_CHAR_PIXELS].to_vec());
+    }
+    assert!(shown.len() >= 11, "only {} bytes were shown", shown.len());
+}
+
+/// A field that ends on the vertical sync the monitor takes is presented
+/// before the native frame stops.
+#[test]
+fn a_field_ending_on_its_vertical_sync_is_presented_at_once() {
+    let mut machines = pair::<TestB>(&trap_rom());
+    let mut regs = MODE0_CRTC;
+    // The row that would follow the last one, so both come at once.
+    regs[7] = regs[4] + 1;
+    for sys in &mut machines {
+        // Start the 6845's lines part-way through the board's.
+        for _ in 0..7 {
+            sys.step_instruction();
+        }
+        program_mode(sys, regs, 0x9C);
+    }
+    for frame in 0..10 {
+        let [quick, watched] = machines.each_mut().map(BbcCore::run_native_frame);
+        assert_eq!(quick, watched, "frame {frame}");
+    }
+}

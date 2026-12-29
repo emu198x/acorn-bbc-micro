@@ -96,6 +96,8 @@ const NS_PER_MASTER_TICK: u64 = 500;
 
 /// Serial ULA (`$FE10`) bit 7: cassette motor relay (1 = motor on).
 const MOTOR_BIT: u8 = 0x80;
+/// The WD1770's status bit for a command in progress.
+const WD1770_BUSY: u8 = 0x01;
 
 /// Framebuffer width: the 640 dots MODE 0 displays.
 ///
@@ -176,7 +178,32 @@ const SN76489_CLOCK_HZ: u32 = 4_000_000;
 struct VideoUla {
     control: u8,
     palette: [u8; 16],
+    /// What each palette entry shows now, with flashing worked out.
+    #[serde(skip)]
+    colours: [u32; 16],
 }
+
+/// The palette index of each of the sixteen pixels the Video ULA can shift out
+/// of a byte: bits 7, 5, 3 and 1 of the shift register, which moves left a
+/// pixel at a time and fills with ones.
+const PALETTE_INDICES: [[u8; 16]; 256] = {
+    let mut table = [[0; 16]; 256];
+    let mut byte = 0;
+    while byte < 256 {
+        let mut register = byte as u8;
+        let mut pixel = 0;
+        while pixel < 16 {
+            table[byte][pixel] = ((register >> 4) & 0x08)
+                | ((register >> 3) & 0x04)
+                | ((register >> 2) & 0x02)
+                | ((register >> 1) & 0x01);
+            register = (register << 1) | 1;
+            pixel += 1;
+        }
+        byte += 1;
+    }
+    table
+};
 
 impl VideoUla {
     fn new() -> Self {
@@ -185,20 +212,29 @@ impl VideoUla {
         for (i, slot) in palette.iter_mut().enumerate() {
             *slot = (i as u8) ^ 0x07;
         }
-        Self {
+        let mut ula = Self {
             control: 0,
             palette,
-        }
+            colours: [0; 16],
+        };
+        ula.refresh_colours();
+        ula
+    }
+
+    fn refresh_colours(&mut self) {
+        self.colours = core::array::from_fn(|index| self.palette_to_argb(index as u8));
     }
 
     fn write_control(&mut self, value: u8) {
         self.control = value;
+        self.refresh_colours();
     }
 
     fn write_palette(&mut self, value: u8) {
         let logical = (value >> 4) as usize;
         let physical = value & 0x0F;
         self.palette[logical] = physical;
+        self.refresh_colours();
     }
 
     /// Bits 2-3 of the control register.
@@ -823,6 +859,11 @@ pub struct BbcCore<B: Board> {
     cpu_bus_observer: Option<CpuBusObserver>,
     // Re-establish matching unscanned rows after loading saved buffers.
     copy_full_field: bool,
+    /// The master tick up to which the chips can only count, or 0.
+    quiet_until: u64,
+    /// The master ticks the chips and the picture have been run up to.
+    chips_at: u64,
+    video_at: u64,
     board: std::marker::PhantomData<B>,
 }
 impl BbcState {
@@ -840,9 +881,13 @@ impl<B: Board> BbcCore<B> {
         {
             return Err("snapshot hardware does not match this BBC board");
         }
+        let chips_at = state.master_ticks;
         let mut machine = Self {
             state: Box::new(state),
             copy_full_field: true,
+            quiet_until: 0,
+            chips_at,
+            video_at: chips_at,
             cpu_bus_observer: None,
             board: std::marker::PhantomData,
         };
@@ -918,6 +963,9 @@ impl<B: Board> BbcCore<B> {
                 deck_running: true,
             }),
             copy_full_field: false,
+            quiet_until: 0,
+            chips_at: 0,
+            video_at: 0,
             cpu_bus_observer: None,
             board: std::marker::PhantomData,
         };
@@ -940,6 +988,7 @@ impl<B: Board> BbcCore<B> {
             emu198x_mos_6502::Variant::Nmos
         };
         self.state.cpu.set_variant(variant);
+        self.state.video_ula.refresh_colours();
     }
 
     /// Which model this is.
@@ -1245,7 +1294,7 @@ impl<B: Board> BbcCore<B> {
                 self.state.native_frame_ready = true;
                 break;
             }
-            self.tick_cpu_cycle();
+            self.run_cpu_cycle();
         }
         // A field the 6845 has just ended is presented when its next line
         // starts. Run to that swap, not until the flag clears: a CRTC that
@@ -1253,17 +1302,19 @@ impl<B: Board> BbcCore<B> {
         if self.state.video_frame_ended {
             let shown = self.state.framebuffer.as_ptr();
             while self.state.framebuffer.as_ptr() == shown {
-                self.tick_cpu_cycle();
+                self.run_cpu_cycle();
             }
         }
+        self.catch_up();
         (self.state.master_ticks - start, true)
     }
 
     pub fn run_frame(&mut self) -> u64 {
         let start = self.state.master_ticks;
         while self.state.master_ticks - start < CYCLES_PER_FRAME {
-            self.tick_cpu_cycle();
+            self.run_cpu_cycle();
         }
+        self.catch_up();
         CYCLES_PER_FRAME
     }
 
@@ -1299,16 +1350,163 @@ impl<B: Board> BbcCore<B> {
         self.cpu_bus_observer = Some(Box::new(std::sync::Mutex::new(observer)));
     }
 
+    /// One 6502 cycle, with every chip brought up to date after it.
+    #[cfg(test)]
     fn tick_cpu_cycle(&mut self) {
-        // The keyboard hangs off the System VIA's port A: the CPU drives a key
-        // code onto PA0-6 (PA0-3 column, PA4-6 row) and reads PA7, which is
-        // high when that key is down. Without this the MOS reads PA7 as a stuck
-        // "key held" during its power-on scan and never reaches the CLI that
-        // enables interrupts and prints the banner.
-        self.update_keyboard_pa7();
-        self.update_keyboard_ca2();
-        self.update_joystick_fire();
+        self.run_cpu_cycle();
+        self.catch_up();
+    }
+
+    /// One 6502 cycle, leaving the chips behind if nothing can tell.
+    ///
+    /// Between accesses to the I/O pages, the chips mostly just count. So the
+    /// board works out how long that will last ([`Self::quiet_ticks`]), runs
+    /// the CPU alone until then, and moves the chips on together. Callers
+    /// must [`Self::catch_up`] before anything else looks at the machine.
+    fn run_cpu_cycle(&mut self) {
+        let now = self.state.master_ticks;
+        if now >= self.quiet_until {
+            self.catch_up();
+            // The keyboard hangs off the System VIA's port A: the CPU drives a
+            // key code onto PA0-6 (PA0-3 column, PA4-6 row) and reads PA7,
+            // which is high when that key is down. Without this the MOS reads
+            // PA7 as a stuck "key held" during its power-on scan and never
+            // reaches the CLI that enables interrupts and prints the banner.
+            self.update_keyboard_pa7();
+            self.update_keyboard_ca2();
+            self.update_joystick_fire();
+            self.quiet_until = now + self.quiet_ticks();
+        }
         self.state.cpu.tick();
+        let addr = self.state.cpu.addr;
+        if now < self.quiet_until && !(0xFC00..=0xFEFF).contains(&addr) {
+            if self.state.cpu.rw {
+                if self.state.cpu.sync {
+                    self.latch_shadow_access(addr);
+                }
+                self.state.cpu.data_in = self.mem_read(addr);
+            } else {
+                // The picture so far was fetched before this write.
+                self.catch_up_video();
+                self.mem_write(addr, self.state.cpu.data);
+            }
+            self.state.master_ticks = now + 1;
+            self.state.cpu_cycles += 1;
+            return;
+        }
+        self.catch_up();
+        self.finish_cpu_cycle();
+    }
+
+    /// How many 2 MHz ticks can pass before a chip could do more than count,
+    /// if the CPU stays away from the I/O pages.
+    fn quiet_ticks(&self) -> u64 {
+        let state = &*self.state;
+        let irq = state.system_via.irq
+            || state.user_via.irq
+            || state.acia.irq(state.serial_output.ready());
+        if state.cpu.irq != irq
+            || state.video_frame_ended
+            || (state.serial_ula & MOTOR_BIT != 0 && state.deck_running)
+            || self.cpu_bus_observer.is_some()
+        {
+            return 0;
+        }
+        if self.has_wd1770() {
+            let nmi = state.fdc.intrq() || state.fdc.drq();
+            if state.fdc.peek_status() & WD1770_BUSY != 0 || state.cpu.nmi != nmi {
+                return 0;
+            }
+        }
+        // The end of the scan line, and the character that ends the 6845's.
+        let line = (state.frame_base + u64::from(state.scanline + 1) * CYCLES_PER_LINE)
+            .saturating_sub(state.master_ticks + 1);
+        let characters =
+            u64::from(state.crtc.regs()[0].saturating_sub(state.crtc.horizontal_counter()));
+        let video = if state.video_ula.fast_clock() {
+            characters
+        } else {
+            self.ticks_before_edge(characters)
+        };
+        let vias = state
+            .system_via
+            .quiet_ticks()
+            .min(state.user_via.quiet_ticks());
+        let adc = if state.adc.busy {
+            u64::from(state.adc.counter.saturating_sub(1))
+        } else {
+            u64::MAX
+        };
+        line.min(video)
+            .min(self.ticks_before_edge(u64::from(vias)))
+            .min(adc)
+            .min(state.serial_output.quiet_ticks(
+                state.acia.control,
+                state.serial_ula,
+                state.deck_running,
+            ))
+    }
+
+    /// Master ticks to go before the one with 1 MHz edge number `edges`,
+    /// counting the next as 0.
+    fn ticks_before_edge(&self, edges: u64) -> u64 {
+        2 * edges + (self.state.master_ticks & 1)
+    }
+
+    /// How many 1 MHz edges the master ticks from `from` up to now hold.
+    fn edges_since(&self, from: u64) -> u32 {
+        (self.state.master_ticks.div_ceil(2) - from.div_ceil(2)) as u32
+    }
+
+    /// Bring every chip up to date and make no assumption about what comes.
+    fn catch_up(&mut self) {
+        self.quiet_until = 0;
+        let now = self.state.master_ticks;
+        if self.chips_at == now {
+            self.video_at = now;
+            return;
+        }
+        self.catch_up_video();
+        let ticks = now - self.chips_at;
+        let edges = self.edges_since(self.chips_at);
+        self.chips_at = now;
+        let state = &mut *self.state;
+        state.system_via.run(edges);
+        state.user_via.run(edges);
+        state.psg.run(2 * ticks as u32);
+        state.serial_output.skip(
+            ticks,
+            state.acia.control,
+            state.serial_ula,
+            state.deck_running,
+        );
+        if state.adc.busy {
+            state.adc.counter -= ticks as u32;
+        }
+        if B::MODEL == BbcModel::Master128 {
+            self.state.rtc.tick(ticks);
+        }
+        if self.has_wd1770() {
+            self.state.fdc.run(ticks as u32);
+        }
+    }
+
+    /// Draw the characters the 6845 has put out since it was last clocked.
+    fn catch_up_video(&mut self) {
+        let characters = if self.state.video_ula.fast_clock() {
+            (self.state.master_ticks - self.video_at) as u32
+        } else {
+            self.edges_since(self.video_at)
+        };
+        self.video_at = self.state.master_ticks;
+        for _ in 0..characters {
+            self.clock_video();
+        }
+    }
+
+    /// The bus access of the cycle the CPU has just started, and all that the
+    /// chips do meanwhile, with nothing assumed.
+    fn finish_cpu_cycle(&mut self) {
         let cost = Self::access_master_ticks(self.state.cpu.addr, self.state.master_ticks);
         // The chips run off the constant 2 MHz clock, so they advance one
         // tick per master tick — one, two or three per 6502 cycle depending
@@ -1380,6 +1578,8 @@ impl<B: Board> BbcCore<B> {
             self.state.cpu.nmi = self.state.fdc.intrq() || self.state.fdc.drq();
         }
         self.state.master_ticks += cost;
+        self.chips_at = self.state.master_ticks;
+        self.video_at = self.state.master_ticks;
         self.state.cpu_cycles += 1;
         // A cycle can cost more than one tick, so it may carry the machine
         // over more than one line boundary.
@@ -1820,14 +2020,17 @@ impl<B: Board> BbcCore<B> {
         })
     }
 
-    /// Copy columns `x0..x1` of the first row in `rows` to the others.
-    fn repeat_span(&mut self, rows: core::ops::Range<usize>, x0: usize, x1: usize) {
+    /// Draw `cell` on every row in `rows`, from column `x0` to the right edge
+    /// of the window at most.
+    fn draw_cell(&mut self, rows: core::ops::Range<usize>, x0: usize, cell: &[u32]) {
         let width = FB_WIDTH as usize;
-        let source = rows.start * width;
-        for row in rows.skip(1) {
-            self.state
-                .back_buffer
-                .copy_within(source + x0..source + x1, row * width + x0);
+        let x1 = (x0 + cell.len()).min(width);
+        if x0 >= x1 {
+            return;
+        }
+        for row in rows {
+            self.state.back_buffer[row * width + x0..row * width + x1]
+                .copy_from_slice(&cell[..x1 - x0]);
         }
     }
 
@@ -1905,26 +2108,19 @@ impl<B: Board> BbcCore<B> {
             FAST_CHAR_PIXELS * 2
         };
         let pixels_per_byte = self.state.video_ula.pixels_per_byte();
-        let pixel_width = char_pixels / pixels_per_byte;
-        let x0 = usize::from(column) * char_pixels;
-        let offset = rows.start * FB_WIDTH as usize;
-        let mut shiftreg = byte;
-        for px in 0..pixels_per_byte {
-            let colour_idx = ((shiftreg >> 4) & 0x08)
-                | ((shiftreg >> 3) & 0x04)
-                | ((shiftreg >> 2) & 0x02)
-                | ((shiftreg >> 1) & 0x01);
-            shiftreg = (shiftreg << 1) | 1;
-            let argb = self.state.video_ula.palette_to_argb(colour_idx);
-            let x = x0 + px * pixel_width;
-            for fb_x in x..(x + pixel_width).min(FB_WIDTH as usize) {
-                self.state.back_buffer[offset + fb_x] = argb;
-            }
+        let repeat = (char_pixels / pixels_per_byte).trailing_zeros();
+        let indices = &PALETTE_INDICES[usize::from(byte)];
+        let colours = &self.state.video_ula.colours;
+        let mut cell = [BLANK; FAST_CHAR_PIXELS * 2];
+        for (x, argb) in cell.iter_mut().enumerate() {
+            // The slow clock's cell is the wider; the fast one's ends half-way.
+            *argb = colours[usize::from(indices[x >> repeat] & 0x0F)];
         }
-        let x1 = (x0 + char_pixels).min(FB_WIDTH as usize);
-        if x0 < x1 {
-            self.repeat_span(rows, x0, x1);
-        }
+        self.draw_cell(
+            rows,
+            usize::from(column) * char_pixels,
+            &cell[..char_pixels],
+        );
     }
 
     /// Run the Video ULA's cursor sequence for the character clock at
@@ -2002,19 +2198,14 @@ impl<B: Board> BbcCore<B> {
             self.state
                 .saa5050
                 .character(byte & 0x7F, ra & 0x01 != 0, &self.state.teletext_font);
-        let x0 = column * TELETEXT_CELL_WIDTH;
-        let offset = rows.start * FB_WIDTH as usize;
-        for (px, coverage) in teletext_coverage(cell.pattern).into_iter().enumerate() {
-            let fb_x = x0 + px;
-            if fb_x >= FB_WIDTH as usize {
-                break;
-            }
-            self.state.back_buffer[offset + fb_x] = teletext_pixel(cell.fg, cell.bg, coverage);
-        }
-        let x1 = (x0 + TELETEXT_CELL_WIDTH).min(FB_WIDTH as usize);
-        if x0 < x1 {
-            self.repeat_span(rows, x0, x1);
-        }
+        let pixels = if cell.pattern == 0 {
+            [teletext_pixel(cell.fg, cell.bg, 0); TELETEXT_CELL_WIDTH]
+        } else {
+            let mix: [u32; 4] =
+                core::array::from_fn(|thirds| teletext_pixel(cell.fg, cell.bg, thirds as u8));
+            teletext_coverage(cell.pattern).map(|thirds| mix[usize::from(thirds & 3)])
+        };
+        self.draw_cell(rows, column * TELETEXT_CELL_WIDTH, &pixels);
     }
 
     /// Framebuffer (640×512 ARGB32): both fields, woven (see [`FB_HEIGHT`]).
@@ -2126,13 +2317,14 @@ impl<B: Board> BbcCore<B> {
     pub fn step_instruction(&mut self) -> u64 {
         let mut ticks = 0u64;
         while self.state.cpu.instruction_complete() && ticks < 4096 {
-            self.tick_cpu_cycle();
+            self.run_cpu_cycle();
             ticks += 1;
         }
         while !self.state.cpu.instruction_complete() && ticks < 4096 {
-            self.tick_cpu_cycle();
+            self.run_cpu_cycle();
             ticks += 1;
         }
+        self.catch_up();
         ticks
     }
 }
