@@ -2024,6 +2024,129 @@ fn a_write_beside_the_beam_lands_on_the_right_side_of_it() {
     assert!(shown.len() >= 11, "only {} bytes were shown", shown.len());
 }
 
+/// The gapped text modes make their gaps with rows ten lines tall: the last
+/// two have RA3 set, which holds the display off.
+#[test]
+fn rows_taller_than_eight_lines_leave_gaps() {
+    let mut sys = BbcMicro::new(trap_rom());
+    let mut crtc = MODE0_CRTC;
+    crtc[9] = 9;
+    program_mode(&mut sys, crtc, 0x9C);
+    mode0_palette(&mut sys);
+    sys.state.ram.fill(0xFF);
+    for _ in 0..3 {
+        sys.run_native_frame();
+    }
+    let lit = |line: usize| {
+        let at = line * ROWS_PER_LINE * FB_WIDTH as usize;
+        sys.framebuffer()[at..at + 640]
+            .iter()
+            .all(|&argb| argb != BLANK)
+    };
+    let shown: Vec<bool> = (0..20).map(lit).collect();
+    let row = [true, true, true, true, true, true, true, true, false, false];
+    assert_eq!(shown, [row, row].concat());
+}
+
+/// Race a machine that draws the screen in runs against a watched one, which
+/// draws it a character at a time. The programs only add one to random bytes
+/// of memory, on, beside and behind the beam, and the 6845 scrolls, wraps and
+/// blanks the screen and shows its cursor every way it can.
+fn race_the_screen<B: Board>() {
+    let mut pictures = std::collections::BTreeSet::new();
+    for seed in 1..=45_u64 {
+        let mut random = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let mode = seed % 3;
+        let (mut crtc, ula) =
+            [(MODE0_CRTC, 0x9C), (MODE4_CRTC, 0x88), (MODE7_CRTC, 0x4B)][mode as usize];
+        let start = if mode == 2 {
+            0x2000 + random.below(0x1000) as u16
+        } else {
+            random.below(0x1000) as u16
+        };
+        [crtc[12], crtc[13]] = start.to_be_bytes();
+        crtc[10] = [0x00, 0x20, 0x40, 0x60][random.below(4) as usize] | random.below(8) as u8;
+        crtc[11] = random.below(20) as u8;
+        if random.below(3) == 0 {
+            crtc[8] = (crtc[8] & 0x03) | (random.byte() & 0xF0);
+        }
+        if mode != 2 && random.below(3) == 0 {
+            crtc[9] = 9;
+        }
+        let cursor = (start + random.below(400) as u16).to_be_bytes();
+
+        // INC somewhere : perhaps LDX #n : DEX : BNE
+        let mut program = Vec::new();
+        for _ in 0..200 {
+            let near = match random.below(4) {
+                0 => 0x8000 + random.below(0x3000) as u16,
+                1 => random.next() as u16 & 0x7FFF | 0x0400,
+                _ if mode == 2 => 0x3C00 | random.next() as u16 & 0x43FF,
+                _ => ((start << 3) + random.below(0x3000) as u16) & 0x7FFF | 0x0400,
+            };
+            let [low, high] = near.to_le_bytes();
+            program.extend([0xEE, low, high]);
+            if random.below(3) == 0 {
+                program.extend([0xA2, 1 + random.byte() % 60, 0xCA, 0xD0, 0xFD]);
+            }
+        }
+        program.extend([0x4C, 0x00, 0xC0]);
+        let memory: Vec<u8> = (0..0x8000).map(|_| random.byte()).collect();
+        let (paging, access) = (random.byte() & 0x80, random.byte());
+        let (flash, palette) = (random.byte() & 0xE1, random.next());
+        let mut machines = pair::<B>(&rom_running(&program));
+        for sys in &mut machines {
+            sys.state.ram[0x400..].copy_from_slice(&memory[0x400..]);
+            let extra = sys.state.extra_ram.len().min(0x8000);
+            sys.state.extra_ram[..extra].copy_from_slice(&memory[..extra]);
+            program_mode(sys, crtc, ula ^ flash);
+            for (register, value) in [(14, cursor[0]), (15, cursor[1])] {
+                sys.mem_write(0xFE00, register);
+                sys.mem_write(0xFE01, value);
+            }
+            for logical in 0..16 {
+                let physical = (palette >> (3 * logical)) as u8 & 7;
+                sys.mem_write(0xFE21, (logical << 4) | physical);
+            }
+            sys.set_teletext_font(font_with_a_lit());
+            sys.mem_write(0xFE30, paging);
+            sys.mem_write(0xFE34, access);
+        }
+        for frame in 0..6 {
+            for sys in &mut machines {
+                sys.run_native_frame();
+            }
+            let [quick, watched] = &machines;
+            assert!(
+                quick.framebuffer() == watched.framebuffer(),
+                "{:?}, seed {seed}, frame {frame}",
+                B::MODEL
+            );
+        }
+        let [quick, watched] = machines
+            .each_ref()
+            .map(|sys| postcard::to_allocvec(&*sys.state).expect("a machine serialises"));
+        assert!(quick == watched, "{:?}, seed {seed}: state", B::MODEL);
+        pictures.insert(machines[0].framebuffer().to_vec());
+    }
+    assert!(pictures.len() > 30, "only {} pictures", pictures.len());
+}
+
+#[test]
+fn drawing_in_runs_matches_a_watched_model_b() {
+    race_the_screen::<TestB>();
+}
+
+#[test]
+fn drawing_in_runs_matches_a_watched_b_plus() {
+    race_the_screen::<TestBPlus>();
+}
+
+#[test]
+fn drawing_in_runs_matches_a_watched_master() {
+    race_the_screen::<TestMaster>();
+}
+
 /// A field that ends on the vertical sync the monitor takes is presented
 /// before the native frame stops.
 #[test]
