@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.54.2](https://github.com/emu198x/acorn-bbc-micro/compare/emu198x-runtime-acorn-bbc-micro-v0.54.1...emu198x-runtime-acorn-bbc-micro-v0.54.2) - 2026-12-30
+
+### Dependencies
+
+- updated the following local packages: emu198x-common-acorn-bbc-micro, emu198x-machine-acorn-bbc-master-128, emu198x-machine-acorn-bbc-micro, emu198x-machine-acorn-bbc-micro-b-plus
+
 ## [0.54.1](https://github.com/emu198x/acorn-bbc-micro/compare/emu198x-runtime-acorn-bbc-micro-v0.54.0...emu198x-runtime-acorn-bbc-micro-v0.54.1) - 2026-12-29
 
 ### Performance
