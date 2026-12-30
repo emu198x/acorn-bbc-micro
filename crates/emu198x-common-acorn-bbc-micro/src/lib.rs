@@ -1387,7 +1387,9 @@ impl<B: Board> BbcCore<B> {
                 self.state.cpu.data_in = self.mem_read(addr);
             } else {
                 // The picture so far was fetched before this write.
-                self.catch_up_video();
+                if self.owed_video_reads(addr) {
+                    self.catch_up_video();
+                }
                 self.mem_write(addr, self.state.cpu.data);
             }
             self.state.master_ticks = now + 1;
@@ -1491,17 +1493,80 @@ impl<B: Board> BbcCore<B> {
         }
     }
 
-    /// Draw the characters the 6845 has put out since it was last clocked.
-    fn catch_up_video(&mut self) {
-        let characters = if self.state.video_ula.fast_clock() {
+    /// The characters the 6845 has put out since it was last clocked.
+    fn owed_characters(&self) -> u32 {
+        if self.state.video_ula.fast_clock() {
             (self.state.master_ticks - self.video_at) as u32
         } else {
             self.edges_since(self.video_at)
-        };
-        self.video_at = self.state.master_ticks;
-        for _ in 0..characters {
-            self.clock_video();
         }
+    }
+
+    /// Whether a character not drawn yet might come from where a write to
+    /// `addr` goes. The quiet stretch it happens in ends before the 6845's
+    /// line does.
+    fn owed_video_reads(&self, addr: u16) -> bool {
+        let crtc = &self.state.crtc;
+        if crtc.in_vertical_retrace() || crtc.horizontal_counter() >= crtc.regs()[1] {
+            return false;
+        }
+        if addr >= 0x8000 {
+            // RAM paged in up here may be part of the shadow screen's.
+            return self.in_paged_ram(addr) || self.in_hazel(addr);
+        }
+        let ma = u32::from(crtc.next_memory_address());
+        let end = ma + self.owed_characters();
+        if ma & 0x2000 != 0 && end <= 0x4000 {
+            // Teletext, from the top 1K of either half of memory.
+            return addr & 0x3C00 == 0x3C00;
+        }
+        // Past the top of memory the addresses wrap round.
+        end > 0x1000 || (ma..end).contains(&u32::from(addr >> 3))
+    }
+
+    /// Draw the characters the 6845 has put out since it was last clocked.
+    fn catch_up_video(&mut self) {
+        let characters = self.owed_characters();
+        self.video_at = self.state.master_ticks;
+        self.run_video(characters);
+    }
+
+    /// As many calls to [`Self::clock_video`] as `characters`, drawing a
+    /// stretch of the line at once wherever the 6845 only moves along it.
+    fn run_video(&mut self, mut characters: u32) {
+        while characters != 0 {
+            let count = characters.min(self.steady_characters());
+            if count < 2 {
+                self.clock_video();
+                characters -= 1;
+                continue;
+            }
+            characters -= count;
+            let column = self.state.crtc.horizontal_counter();
+            let ma = self.state.crtc.next_memory_address();
+            self.state.crtc.run(count);
+            let shown = self.state.crtc.display_enable && self.state.crtc.regs()[8] & 0x30 != 0x30;
+            self.state
+                .saa5050
+                .clock_timing(shown, self.state.crtc.vsync);
+            if shown {
+                self.draw_characters(column, ma, count as u16);
+            }
+        }
+    }
+
+    /// How many characters the 6845 can put out before one that starts a line
+    /// or that the cursor changes, with nothing else about it changing.
+    fn steady_characters(&self) -> u32 {
+        let crtc = &self.state.crtc;
+        if crtc.horizontal_counter() == 0 || self.state.cursor_stage != 0 {
+            return 0;
+        }
+        let to_cursor = crtc
+            .cursor_address()
+            .wrapping_sub(crtc.next_memory_address())
+            & 0x3FFF;
+        crtc.steady_ticks().min(u32::from(to_cursor))
     }
 
     /// The bus access of the cycle the CPU has just started, and all that the
@@ -2072,23 +2137,32 @@ impl<B: Board> BbcCore<B> {
     /// Draw the character the 6845 is addressing at `column` of the current
     /// line, if it is displaying one.
     fn draw_character(&mut self, column: u8) {
+        // R8 bits 4-5 = `11` turns the display off outright (§18.6.2).
+        if !self.state.crtc.display_enable || self.state.crtc.regs()[8] & 0x30 == 0x30 {
+            return;
+        }
+        self.draw_characters(column, self.state.crtc.memory_address(), 1);
+    }
+
+    /// Draw `count` displayed characters along the current line, from
+    /// `column` and the 6845's address `ma`.
+    fn draw_characters(&mut self, column: u8, ma: u16, count: u16) {
         let Some(rows) = self.beam_rows() else {
             return;
         };
-        let ma = self.state.crtc.memory_address();
         let ra = self.state.crtc.raster_address();
-        let byte = self.video_byte(self.video_address(ma, ra));
         if self.state.video_ula.teletext() {
-            self.draw_teletext_character(rows, usize::from(column), byte, ra);
+            for n in 0..count {
+                let byte = self.video_byte(self.video_address((ma + n) & 0x3FFF, ra));
+                let column = usize::from(column) + usize::from(n);
+                self.draw_teletext_character(rows.clone(), column, byte, ra);
+            }
             return;
         }
         // Display enable is masked by RA3, so a cell taller than eight lines
         // blanks the rest: the gaps between rows in the gapped text modes 3
-        // and 6. R8 bits 4-5 = `11` turns the display off outright (§18.6.2).
-        if !self.state.crtc.display_enable
-            || ra & 0x08 != 0
-            || self.state.crtc.regs()[8] & 0x30 == 0x30
-        {
+        // and 6.
+        if ra & 0x08 != 0 {
             return;
         }
         // The ULA has no bit-depth setting and no per-mode decode: it loads a
@@ -2109,18 +2183,25 @@ impl<B: Board> BbcCore<B> {
         };
         let pixels_per_byte = self.state.video_ula.pixels_per_byte();
         let repeat = (char_pixels / pixels_per_byte).trailing_zeros();
-        let indices = &PALETTE_INDICES[usize::from(byte)];
-        let colours = &self.state.video_ula.colours;
-        let mut cell = [BLANK; FAST_CHAR_PIXELS * 2];
-        for (x, argb) in cell.iter_mut().enumerate() {
-            // The slow clock's cell is the wider; the fast one's ends half-way.
-            *argb = colours[usize::from(indices[x >> repeat] & 0x0F)];
+        let width = FB_WIDTH as usize;
+        let first = (usize::from(column) * char_pixels).min(width);
+        let last = (first + usize::from(count) * char_pixels).min(width);
+        let line = rows.start * width;
+        for (n, x) in (first..last).step_by(char_pixels).enumerate() {
+            let byte = self.video_byte(self.video_address((ma + n as u16) & 0x3FFF, ra));
+            let indices = &PALETTE_INDICES[usize::from(byte)];
+            let state = &mut *self.state;
+            let colours = &state.video_ula.colours;
+            let cell = &mut state.back_buffer[line + x..line + (x + char_pixels).min(width)];
+            for (x, argb) in cell.iter_mut().enumerate() {
+                *argb = colours[usize::from(indices[x >> repeat] & 0x0F)];
+            }
         }
-        self.draw_cell(
-            rows,
-            usize::from(column) * char_pixels,
-            &cell[..char_pixels],
-        );
+        for row in rows.skip(1) {
+            self.state
+                .back_buffer
+                .copy_within(line + first..line + last, row * width + first);
+        }
     }
 
     /// Run the Video ULA's cursor sequence for the character clock at
