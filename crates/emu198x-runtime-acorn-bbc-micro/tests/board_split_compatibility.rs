@@ -59,6 +59,20 @@ fn identical(actual: &[u8], expected: &[u8], what: &str) {
     let first = actual.iter().zip(expected).position(|(a, b)| a != b);
     assert!(first.is_none(), "{what} differs at {first:?}");
 }
+/// `identical`, but for the noise generator. The states were frozen when the
+/// SN76489's fixed noise rates were nearly twice too fast (emu198x/emu198x#211),
+/// so its counter, shift register and levels have moved on by a different
+/// amount since. They are saved side by side, in five bytes at most.
+fn identical_but_noise(actual: &[u8], expected: &[u8], what: &str) {
+    let same = |(a, b): &(&u8, &u8)| a == b;
+    let before = actual.iter().zip(expected).take_while(same).count();
+    let after = (actual[before..].iter().rev())
+        .zip(expected[before..].iter().rev())
+        .take_while(same)
+        .count();
+    let changed = actual.len().max(expected.len()) - before - after;
+    assert!(changed <= 5, "{what}: {changed} bytes differ from {before}");
+}
 #[test]
 fn pre_split_v10_states_replay_identical_cpu_video_audio_and_inputs() {
     for model in Model::ALL {
@@ -143,11 +157,11 @@ fn pre_split_v10_states_replay_identical_cpu_video_audio_and_inputs() {
         let serial = postcard::to_allocvec(&Some(machine.serial_output())).expect("serial state");
         let mut shared = continued
             .strip_suffix(serial.as_slice())
-            .expect("serial state at the end of v13")
+            .expect("serial state at the end")
             .to_vec();
-        assert_eq!(shared[0], 13);
+        assert_eq!(shared[0], 14);
         shared[0] = 11;
-        identical(
+        identical_but_noise(
             &shared,
             &observation(id, "after.state", &shared),
             "continued state",
