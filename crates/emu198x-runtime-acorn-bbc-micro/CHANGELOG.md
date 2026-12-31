@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.54.3](https://github.com/emu198x/acorn-bbc-micro/compare/emu198x-runtime-acorn-bbc-micro-v0.54.2...emu198x-runtime-acorn-bbc-micro-v0.54.3) - 2026-12-31
+
+### Fixed
+
+- play noise at the right speed on the BBC Micro
+
 ## [0.54.2](https://github.com/emu198x/acorn-bbc-micro/compare/emu198x-runtime-acorn-bbc-micro-v0.54.1...emu198x-runtime-acorn-bbc-micro-v0.54.2) - 2026-12-30
 
 ### Dependencies
